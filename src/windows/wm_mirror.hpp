@@ -1,6 +1,9 @@
 #pragma once
 
+#include <optional>
+
 #include <qcbormap.h>
+#include <qregularexpression.h>
 #include <qhash.h>
 #include <qlist.h>
 #include <qobject.h>
@@ -142,6 +145,22 @@ public:
 	[[nodiscard]] const QList<QCborMap>& hyprlandBinds() const { return this->mBinds; }
 	void invokeLua(int function);
 
+	// What the dot's hl.layer_rule calls ask of a layer (a panel) with this namespace, the later rules winning.
+	struct LayerRule {
+		bool blur = false;
+		// The blur only where the panel is more opaque than this (Hyprland's ignore_alpha).
+		std::optional<double> ignoreAlpha;
+	};
+	[[nodiscard]] LayerRule layerRule(const QString& ns) const;
+	// A picture of a monitor's blurred wallpaper the window manager shares.
+	struct WallpaperBlur {
+		QRect monitor;
+		quintptr handle = 0;
+		qint64 painted = 0;
+		bool operator==(const WallpaperBlur&) const = default;
+	};
+	[[nodiscard]] const QList<WallpaperBlur>& wallpaperBlur() const { return this->mWallpaperBlur; }
+
 	void send(const QCborMap& command);
 	void workAreaChanged(bool evenWhenTilingOff);
 	void setSuperDragSuspended(bool suspended);
@@ -185,6 +204,8 @@ signals:
 	void settingChanged(const QString& key);
 	void verticalSwiped();
 	void pinched();
+	void layerRulesChanged();
+	void wallpaperBlurChanged();
 
 private:
 	WmMirror();
@@ -209,6 +230,14 @@ private:
 	bool mBindsOwnedByWm = false;
 	QString mHyprConfigPath;
 	QList<QCborMap> mBinds;
+	struct StoredLayerRule {
+		QRegularExpression regex;
+		bool negative = false;
+		std::optional<bool> blur;
+		std::optional<double> ignoreAlpha;
+	};
+	QList<StoredLayerRule> mLayerRules;
+	QList<WallpaperBlur> mWallpaperBlur;
 	bool mSpecialShown = false;
 	HMONITOR mSpecialMonitor = nullptr;
 	QHash<QString, QVariant> settings;

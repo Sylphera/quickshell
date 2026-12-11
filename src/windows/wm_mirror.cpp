@@ -1,5 +1,6 @@
 #include "wm_mirror.hpp"
 
+#include <algorithm>
 #include <utility>
 
 #include <qcborarray.h>
@@ -311,6 +312,16 @@ MirrorWindow* WmMirror::windowAt(const QCborValue& address) const {
 	return this->byHwnd.value(hwndFrom(address));
 }
 
+WmMirror::LayerRule WmMirror::layerRule(const QString& ns) const {
+	auto result = LayerRule();
+	for (const auto& rule: this->mLayerRules) {
+		if (rule.regex.match(ns).hasMatch() == rule.negative) continue;
+		if (rule.blur.has_value()) result.blur = *rule.blur;
+		if (rule.ignoreAlpha.has_value()) result.ignoreAlpha = rule.ignoreAlpha;
+	}
+	return result;
+}
+
 void WmMirror::apply(const QCborMap& message) {
 	auto type = message.value(QStringLiteral("t")).toString();
 	auto address = message.value(QStringLiteral("w"));
@@ -407,6 +418,58 @@ void WmMirror::apply(const QCborMap& message) {
 		this->mBindsOwnedByWm = message.value(QStringLiteral("owner")).toString() == QStringLiteral("wm");
 		this->mHyprConfigPath = message.value(QStringLiteral("path")).toString();
 		emit this->hyprlandBindsChanged();
+	} else if (type == QStringLiteral("layerRules")) {
+		QList<StoredLayerRule> rules;
+		for (const auto& entry: message.value(QStringLiteral("list")).toArray()) {
+			const auto rule = entry.toMap();
+			auto pattern = QString();
+			for (const auto& pair: rule.value(QStringLiteral("match")).toArray())
+				if (pair.toArray().at(0).toString() == QStringLiteral("namespace")) pattern = pair.toArray().at(1).toString();
+			if (pattern.isEmpty()) continue;
+			auto stored = StoredLayerRule();
+			// As Hyprland: the whole namespace must match, and "negative:" turns the match around.
+			if (pattern.startsWith(QStringLiteral("negative:"))) {
+				stored.negative = true;
+				pattern = pattern.mid(9);
+			}
+			stored.regex = QRegularExpression(QRegularExpression::anchoredPattern(pattern));
+			if (!stored.regex.isValid()) continue;
+			for (const auto& pair: rule.value(QStringLiteral("fx")).toArray()) {
+				const auto key = pair.toArray().at(0).toString();
+				const auto value = pair.toArray().at(1).toString().trimmed().toLower();
+				if (key == QStringLiteral("blur")) {
+					stored.blur = value == QStringLiteral("true") || value == QStringLiteral("1") || value == QStringLiteral("on")
+					           || value == QStringLiteral("yes");
+				} else if (key == QStringLiteral("ignore_alpha")) {
+					auto ok = false;
+					const auto alpha = value.toDouble(&ok);
+					if (ok) stored.ignoreAlpha = std::clamp(alpha, 0.0, 1.0);
+				}
+			}
+			rules.append(stored);
+		}
+		this->mLayerRules = rules;
+		emit this->layerRulesChanged();
+	} else if (type == QStringLiteral("wallBlur")) {
+		QList<WallpaperBlur> pictures;
+		for (const auto& entry: message.value(QStringLiteral("list")).toArray()) {
+			const auto picture = entry.toMap();
+			const auto rect = picture.value(QStringLiteral("mon")).toArray();
+			if (rect.size() != 4) continue;
+			pictures.append({
+			    .monitor = QRect(
+			        static_cast<int>(rect.at(0).toInteger()),
+			        static_cast<int>(rect.at(1).toInteger()),
+			        static_cast<int>(rect.at(2).toInteger()),
+			        static_cast<int>(rect.at(3).toInteger())
+			    ),
+			    .handle = static_cast<quintptr>(picture.value(QStringLiteral("h")).toInteger()),
+			    .painted = picture.value(QStringLiteral("n")).toInteger(),
+			});
+		}
+		if (pictures == this->mWallpaperBlur) return;
+		this->mWallpaperBlur = pictures;
+		emit this->wallpaperBlurChanged();
 	} else if (type == QStringLiteral("windowExe")) {
 		ShellBridge::instance()->noteWindowExe(
 		    message.value(QStringLiteral("app")).toString(),

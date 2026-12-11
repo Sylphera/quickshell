@@ -34,6 +34,7 @@
 #include "../window/proxywindow.hpp"
 #include "appbar.hpp"
 #include "panel_animation.hpp"
+#include "panel_backdrop.hpp"
 #include "panel_effects.hpp"
 
 namespace qs::wayland::layershell {
@@ -240,6 +241,7 @@ private:
 	QPointer<QScreen> mTrackedScreen;
 	WinAppBar appBar;
 	PanelBlur* blur = nullptr;
+	PanelBackdrop backdrop;
 	QObject* mLayershellAttached = nullptr;
 	bool dimensionsUpdatePending = false;
 	bool scaleRecreatePending = false;

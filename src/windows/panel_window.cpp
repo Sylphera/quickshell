@@ -359,6 +359,9 @@ WinPanelWindow::WinPanelWindow(QObject* parent)
 	});
 
 	this->bcExclusionEdge.setBinding([this] { return this->bAnchors.value().exclusionEdge(); });
+	QObject::connect(this, &WinPanelWindow::namespaceChanged, this, [this] {
+		this->backdrop.setNamespace(this->bNamespace.value());
+	});
 
 	auto* host = DesktopHost::instance();
 	auto queued = Qt::QueuedConnection;
@@ -495,6 +498,7 @@ void WinPanelWindow::releaseNativeState() {
 
 	this->appBar.remove();
 	this->blur->release();
+	this->backdrop.release();
 	WinPanelStack::instance()->removePanel(this);
 
 	this->mEmbedParent = nullptr;
@@ -640,6 +644,8 @@ void WinPanelWindow::nativeInit() {
 	this->updateLayer();
 	this->updateFocus();
 	this->blur->attach();
+	this->backdrop.setNamespace(this->bNamespace.value());
+	this->backdrop.attach(this->window, this->hwnd());
 }
 
 void WinPanelWindow::applyNativeStyles() {

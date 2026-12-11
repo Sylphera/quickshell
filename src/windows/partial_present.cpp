@@ -428,6 +428,16 @@ void installPartialPresent() {
 	qCInfo(logPartial) << "Windows get only the changed part of each frame:" << gInstalled << "checked:" << gCheck;
 }
 
+void presentWholeNext(QQuickWindow* window) {
+	auto* access = window == nullptr ? nullptr : window->rendererInterface();
+	if (!gInstalled || access == nullptr || access->graphicsApi() != QSGRendererInterface::Direct3D11) return;
+	auto* chain = static_cast<QRhiSwapChain*>(access->getResource(window, QSGRendererInterface::RhiSwapchainResource));
+	auto* dxgi = chain == nullptr ? nullptr : static_cast<QD3D11SwapChain*>(chain)->swapChain; // NOLINT
+	if (dxgi == nullptr) return;
+	auto lock = std::lock_guard(gMutex);
+	if (auto found = gChains.find(dxgi); found != gChains.end()) found->second.presented = false;
+}
+
 void presentPartially(QQuickWindow* window) {
 	if (!gInstalled || window == nullptr) return;
 	// On the window's render thread, between drawing the frame and presenting it.

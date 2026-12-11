@@ -25,5 +25,7 @@ public:
 // Before any window is shown.
 void installPartialPresent();
 void presentPartially(QQuickWindow* window);
+// On the window's render thread: its next present goes out whole, as something changed all over it.
+void presentWholeNext(QQuickWindow* window);
 
 } // namespace qs::windows
