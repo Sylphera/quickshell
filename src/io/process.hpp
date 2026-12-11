@@ -242,6 +242,12 @@ private slots:
 
 private:
 	void startProcessIfReady();
+	void startProcess(QString cmd, QList<QString> args);
+#ifdef _WIN32
+	bool answerHyprctl();
+	// Waiting for riceport-wm to answer what hyprctl would have asked it: as good as running.
+	bool answering = false;
+#endif
 	void setupEnvironment(QProcess* process);
 
 	QProcess* process = nullptr;

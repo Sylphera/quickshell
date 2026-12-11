@@ -1,6 +1,8 @@
 #include "process.hpp"
 #ifdef _WIN32
 #include <qt_windows.h>
+#include <qfuturewatcher.h>
+#include "hyprctl_request.hpp"
 #endif
 #include <csignal> // NOLINT
 #include <utility>
@@ -44,12 +46,17 @@ Process::~Process() {
 
 void Process::onPostReload() { this->startProcessIfReady(); }
 
-bool Process::isRunning() const { return this->process != nullptr; }
+bool Process::isRunning() const {
+#ifdef _WIN32
+	if (this->answering) return true;
+#endif
+	return this->process != nullptr;
+}
 
 void Process::setRunning(bool running) {
 	this->targetRunning = running;
 	if (running) this->startProcessIfReady();
-	else if (this->isRunning()) this->process->terminate();
+	else if (this->process != nullptr) this->process->terminate();
 }
 
 QVariant Process::processId() const {
@@ -182,11 +189,14 @@ void Process::setStdinEnabled(bool enabled) {
 }
 
 void Process::startProcessIfReady() {
-	if (this->process != nullptr || !this->isPostReload || !this->targetRunning
+	if (this->isRunning() || !this->isPostReload || !this->targetRunning
 	    || this->mCommand.isEmpty())
 		return;
 
 	this->targetRunning = false;
+#ifdef _WIN32
+	if (this->answerHyprctl()) return;
+#endif
 
 	auto cmd = this->mCommand.first();
 	if (cmd.startsWith("root://")) {
@@ -197,8 +207,55 @@ void Process::startProcessIfReady() {
 		cmd = qs::localPath(cmd);
 	}
 
-	auto args = this->mCommand.sliced(1);
+	this->startProcess(cmd, this->mCommand.sliced(1));
+}
 
+#ifdef _WIN32
+bool Process::answerHyprctl() {
+	if (this->mCommand.first() != QStringLiteral("hyprctl") || this->mStdinEnabled) return false;
+	const auto request = qs::io::hyprctl::requestFor(this->mCommand.sliced(1));
+	if (!request.has_value()) return false;
+
+	using Watcher = QFutureWatcher<qs::io::hyprctl::Reply>;
+	auto* watcher = new Watcher(this);
+	this->answering = true;
+	this->stdoutBuffer.clear();
+	this->stderrBuffer.clear();
+	const auto command = this->mCommand;
+	QObject::connect(watcher, &Watcher::finished, this, [this, watcher, command]() {
+		const auto reply = watcher->result();
+		watcher->deleteLater();
+		if (!reply.asked) {
+			// riceport-wm is not there: hyprctl itself waits for it and says so.
+			this->answering = false;
+			this->startProcess(command.first(), command.sliced(1));
+			return;
+		}
+		emit this->runningChanged();
+		emit this->started();
+		if (this->mStdoutParser != nullptr && !reply.output.isEmpty()) {
+			auto output = reply.output;
+			this->mStdoutParser->parseBytes(output, this->stdoutBuffer);
+		}
+		if (this->mStderrParser != nullptr && !reply.error.isEmpty()) {
+			auto error = reply.error;
+			this->mStderrParser->parseBytes(error, this->stderrBuffer);
+		}
+		this->answering = false;
+		if (this->mStdoutParser != nullptr) this->mStdoutParser->streamEnded(this->stdoutBuffer);
+		if (this->mStderrParser != nullptr) this->mStderrParser->streamEnded(this->stderrBuffer);
+		this->stdoutBuffer.clear();
+		this->stderrBuffer.clear();
+		emit this->exited(reply.exitCode, QProcess::NormalExit);
+		emit this->runningChanged();
+		this->startProcessIfReady(); // for `running = false; running = true`
+	});
+	watcher->setFuture(qs::io::hyprctl::ask(*request));
+	return true;
+}
+#endif
+
+void Process::startProcess(QString cmd, QList<QString> args) {
 	this->process = new QProcess(this);
 
 	// clang-format off

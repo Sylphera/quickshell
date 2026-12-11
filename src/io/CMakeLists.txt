@@ -9,6 +9,10 @@ qt_add_library(quickshell-io STATIC
 	ipchandler.cpp
 )
 
+if (WIN32)
+	target_sources(quickshell-io PRIVATE hyprctl_request.cpp)
+endif()
+
 if (SOCKETS)
 	target_sources(quickshell-io PRIVATE socket.cpp)
 endif()
