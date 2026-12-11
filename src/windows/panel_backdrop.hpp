@@ -3,7 +3,10 @@
 #include <memory>
 
 #include <qmetaobject.h>
+#include <qlist.h>
 #include <qpointer.h>
+#include <qrect.h>
+#include <qregion.h>
 #include <qquickwindow.h>
 #include <qstring.h>
 #include <qt_windows.h>
@@ -32,17 +35,26 @@ public:
 	void attach(QQuickWindow* window, HWND hwnd);
 	void release();
 	void setNamespace(const QString& ns);
+	// Where the panel takes the pointer, in its own coordinates: about where it draws. Without a mask, all of it.
+	void setInputMask(const QRegion& region, bool hasMask);
 
 	struct State;
 
 private:
 	void refresh(bool redraw);
+	// Tells the window manager which parts of the screen the panel's blur covers, so that it makes what lies
+	// behind them.
+	void sendZones(bool on);
 
 	std::unique_ptr<QObject> context;
 	std::unique_ptr<QObject> windowContext;
 	QPointer<QQuickWindow> window;
 	HWND hwnd = nullptr;
 	QString ns;
+	QRegion mask;
+	bool hasMask = false;
+	HWND zonesFor = nullptr;
+	QList<QRect> zonesSent;
 	std::shared_ptr<State> state;
 };
 

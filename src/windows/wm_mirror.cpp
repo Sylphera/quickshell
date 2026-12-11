@@ -187,6 +187,13 @@ void WmMirror::remember(const QCborMap& command) {
 		this->standing.remove(key);
 		this->standingOrder.removeOne(key);
 		return;
+	} else if (type == QStringLiteral("blurZones")) {
+		key = QStringLiteral("blurzones:") + QString::number(command.value(QStringLiteral("id")).toInteger());
+		if (command.value(QStringLiteral("r")).toArray().isEmpty()) {
+			this->standing.remove(key);
+			this->standingOrder.removeOne(key);
+			return;
+		}
 	} else if (type == QStringLiteral("hyprConfig")) {
 		key = type;
 	} else if (type == QStringLiteral("touchpad") || type == QStringLiteral("workspaceWheel")

@@ -8,6 +8,8 @@
 #include <d3dcompiler.h>
 #include <dxgi.h>
 #include <private/qrhid3d11_p.h>
+#include <qcborarray.h>
+#include <qcbormap.h>
 #include <qlogging.h>
 #include <qloggingcategory.h>
 #include <qobject.h>
@@ -317,10 +319,61 @@ void PanelBackdrop::attach(QQuickWindow* window, HWND hwnd) {
 	QObject::connect(window, &QWindow::xChanged, context, moved);
 	QObject::connect(window, &QWindow::yChanged, context, moved);
 	QObject::connect(window, &QWindow::screenChanged, context, moved);
+	QObject::connect(window, &QWindow::widthChanged, context, moved);
+	QObject::connect(window, &QWindow::heightChanged, context, moved);
+	QObject::connect(window, &QWindow::visibleChanged, context, moved);
 	this->refresh(false);
 }
 
+void PanelBackdrop::setInputMask(const QRegion& region, bool hasMask) {
+	if (region == this->mask && hasMask == this->hasMask) return;
+	this->mask = region;
+	this->hasMask = hasMask;
+	this->refresh(false);
+}
+
+void PanelBackdrop::sendZones(bool on) {
+	QList<QRect> zones;
+	if (on && this->window != nullptr && this->hwnd != nullptr && this->window->isVisible()) {
+		POINT client {};
+		ClientToScreen(this->hwnd, &client);
+		const auto scale = this->window->devicePixelRatio();
+		const auto scaled = [scale, &client](const QRect& rect) {
+			return QRectF(rect.x() * scale, rect.y() * scale, rect.width() * scale, rect.height() * scale)
+			    .toAlignedRect()
+			    .translated(client.x, client.y);
+		};
+		if (this->hasMask) {
+			for (const auto& rect: this->mask) zones.append(scaled(rect));
+		} else {
+			zones.append(scaled(QRect(QPoint(), this->window->size())));
+		}
+	}
+	if (this->zonesFor == this->hwnd && zones == this->zonesSent) return;
+	// A panel that changed its native window takes its parts along.
+	if (this->zonesFor != nullptr && this->zonesFor != this->hwnd) {
+		WmMirror::instance()->send({
+		    {QStringLiteral("t"), QStringLiteral("blurZones")},
+		    {QStringLiteral("id"), static_cast<qint64>(reinterpret_cast<quintptr>(this->zonesFor))},
+		    {QStringLiteral("h"), static_cast<qint64>(reinterpret_cast<quintptr>(this->zonesFor))},
+		    {QStringLiteral("r"), QCborArray()},
+		});
+	}
+	this->zonesFor = this->hwnd;
+	this->zonesSent = zones;
+	if (this->hwnd == nullptr) return;
+	QCborArray list;
+	for (const auto& zone: zones) list.append(QCborArray {zone.x(), zone.y(), zone.width(), zone.height()});
+	WmMirror::instance()->send({
+	    {QStringLiteral("t"), QStringLiteral("blurZones")},
+	    {QStringLiteral("id"), static_cast<qint64>(reinterpret_cast<quintptr>(this->hwnd))},
+	    {QStringLiteral("h"), static_cast<qint64>(reinterpret_cast<quintptr>(this->hwnd))},
+	    {QStringLiteral("r"), list},
+	});
+}
+
 void PanelBackdrop::release() {
+	this->sendZones(false);
 	this->windowContext.reset();
 	this->window = nullptr;
 	this->hwnd = nullptr;
@@ -363,6 +416,7 @@ void PanelBackdrop::refresh(bool redraw) {
 		this->state->wanted = wanted;
 	}
 	if ((changed || (redraw && wanted.on)) && this->window != nullptr) this->window->update();
+	this->sendZones(wanted.on);
 }
 
 } // namespace qs::windows

@@ -1357,6 +1357,7 @@ void WinPanelWindow::applyBoundedMask(bool hasMask) {
 	this->maskRouted = true;
 
 	this->blur->setInputMask(region, hasMask);
+	this->backdrop.setInputMask(region, hasMask);
 }
 
 bool WinPanelWindow::handleNativeMessage(MSG* msg, qintptr* result) {

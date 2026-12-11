@@ -251,6 +251,9 @@ struct Chain {
 	QElapsedTimer sinceWhole;
 	int frames = 0;
 	int wholes = 0;
+	// Presents that did not answer S_OK, and the last answer: for the log.
+	int refused = 0;
+	HRESULT lastAnswer = S_OK;
 	double share = 0;
 	std::vector<quint32> before;
 };
@@ -345,8 +348,8 @@ HRESULT STDMETHODCALLTYPE present(IDXGISwapChain* chain, UINT interval, UINT fla
 			}
 			state.share += share;
 			if (++state.frames == 200) {
-				qCInfo(logPartial) << "Window" << state.size << "200 frames," << state.wholes << "whole, sent on average" << state.share / 2 << "%";
-				state.frames = state.wholes = 0;
+				qCInfo(logPartial) << "Window" << state.size << "200 frames," << state.wholes << "whole, sent on average" << state.share / 2 << "%," << state.refused << "not S_OK, last" << Qt::hex << state.lastAnswer;
+				state.frames = state.wholes = state.refused = 0;
 				state.share = 0;
 			}
 		}
@@ -354,7 +357,13 @@ HRESULT STDMETHODCALLTYPE present(IDXGISwapChain* chain, UINT interval, UINT fla
 	if (parameters.DirtyRectsCount == 0) {
 		const auto result = original(chain, interval, flags);
 		auto lock = std::lock_guard(gMutex);
-		if (auto found = gChains.find(chain); found != gChains.end()) found->second.presented = result == S_OK;
+		if (auto found = gChains.find(chain); found != gChains.end()) {
+		found->second.presented = result == S_OK;
+		if (result != S_OK) {
+			++found->second.refused;
+			found->second.lastAnswer = result;
+		}
+	}
 		return result;
 	}
 	ComPtr<IDXGISwapChain1> chain1;
@@ -365,7 +374,13 @@ HRESULT STDMETHODCALLTYPE present(IDXGISwapChain* chain, UINT interval, UINT fla
 		result = original(chain, interval, flags);
 	}
 	auto lock = std::lock_guard(gMutex);
-	if (auto found = gChains.find(chain); found != gChains.end()) found->second.presented = result == S_OK;
+	if (auto found = gChains.find(chain); found != gChains.end()) {
+		found->second.presented = result == S_OK;
+		if (result != S_OK) {
+			++found->second.refused;
+			found->second.lastAnswer = result;
+		}
+	}
 	return result;
 }
 
