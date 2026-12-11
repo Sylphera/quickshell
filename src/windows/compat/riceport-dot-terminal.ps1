@@ -46,16 +46,37 @@ function global:Send-RiceportSequences {
 	}
 }
 Send-RiceportSequences
-foreach ($file in $global:RiceportSequences) {
-	$directory = Split-Path -Parent $file
-	if (-not (Test-Path -LiteralPath $directory)) { continue }
-	$watcher = New-Object IO.FileSystemWatcher $directory, (Split-Path -Leaf $file)
-	$watcher.NotifyFilter = [IO.NotifyFilters]'LastWrite, FileName, Size'
-	foreach ($kind in 'Changed', 'Created', 'Renamed') {
-		Register-ObjectEvent -InputObject $watcher -EventName $kind -Action { Send-RiceportSequences } | Out-Null
+# One thread looks at the file's date twice a second, which costs next to nothing. Register-ObjectEvent looks
+# tidier, but a PowerShell with an event registered keeps waking its whole engine to ask for it, in every open
+# terminal; and FileSystemWatcher.WaitForChanged misses what happens between two waits.
+$global:RiceportWatch = [PowerShell]::Create()
+$null = $global:RiceportWatch.AddScript({
+	param([string[]]$files, [int]$own)
+	# A thread that is not in the background keeps "exit" from ending PowerShell.
+	[Threading.Thread]::CurrentThread.IsBackground = $true
+	$shown = @{}
+	foreach ($file in $files) { $shown[$file] = [IO.File]::GetLastWriteTimeUtc($file) }
+	$seen = $shown.Clone()
+	# A terminal that dies without closing its tabs leaves its shells running with nobody to see them.
+	$parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$own").ParentProcessId
+	$terminal = Get-Process -Id $parent -ErrorAction SilentlyContinue
+	if ($null -ne $terminal -and $terminal.ProcessName -notlike 'WindowsTerminal*') { $terminal = $null }
+	while ($true) {
+		[Threading.Thread]::Sleep(500)
+		if ($null -ne $terminal -and $terminal.HasExited) { [Environment]::Exit(0) }
+		foreach ($file in $files) {
+			$written = [IO.File]::GetLastWriteTimeUtc($file)
+			# Twice the same: the dot rewrites it many times in a row.
+			$settled = $written -eq $seen[$file]
+			$seen[$file] = $written
+			if (-not $settled -or $written -eq $shown[$file] -or -not [IO.File]::Exists($file)) { continue }
+			try { $colours = [IO.File]::ReadAllText($file) } catch { continue }
+			$shown[$file] = $written
+			[Console]::Out.Write($colours)
+		}
 	}
-	$watcher.EnableRaisingEvents = $true
-}
+}).AddArgument([string[]]$global:RiceportSequences).AddArgument($PID)
+$null = $global:RiceportWatch.BeginInvoke()
 
 # The dot's greeting, run by fish exactly as the dot wrote it.
 if ((Test-Path -LiteralPath $greeting) -and (Test-Path -LiteralPath $fish)) {
