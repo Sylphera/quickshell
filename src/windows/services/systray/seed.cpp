@@ -19,7 +19,7 @@
 
 namespace {
 
-QS_LOGGING_CATEGORY(logTraySeed, "quickshell.windows.systray", QtWarningMsg);
+QS_LOGGING_CATEGORY(logTraySeed, "quickshell.windows.systray");
 
 struct NotifyItem {
 	PWSTR exeName;

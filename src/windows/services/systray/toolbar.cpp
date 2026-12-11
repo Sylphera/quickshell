@@ -16,7 +16,7 @@ namespace qs::windows::services::systray {
 
 namespace {
 
-QS_LOGGING_CATEGORY(logTrayToolbar, "quickshell.windows.systray", QtWarningMsg);
+QS_LOGGING_CATEGORY(logTrayToolbar, "quickshell.windows.systray");
 
 constexpr UINT TOOLBAR_TIMEOUT_MS = 300;
 constexpr LRESULT MAX_BUTTONS = 512;

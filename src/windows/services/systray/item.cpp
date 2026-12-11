@@ -29,7 +29,7 @@ namespace qs::windows::services::systray {
 
 namespace {
 
-QS_LOGGING_CATEGORY(logTrayItem, "quickshell.windows.systray", QtWarningMsg);
+QS_LOGGING_CATEGORY(logTrayItem, "quickshell.windows.systray");
 
 constexpr int FALLBACK_ICON_SIZE = 32;
 constexpr ULONGLONG PENDING_MAX_MS = 4000;
@@ -284,6 +284,7 @@ void SystemTrayItem::stopMenuRequests() {
 }
 
 void SystemTrayItem::sendActivate(bool doubleClick) {
+	qCDebug(logTrayItem) << "Tray icon" << this->bId.value() << (doubleClick ? "double-clicked" : "clicked");
 	this->stopMenuRequests();
 	this->allowForeground();
 	this->send(doubleClick ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN);
@@ -292,6 +293,7 @@ void SystemTrayItem::sendActivate(bool doubleClick) {
 }
 
 void SystemTrayItem::sendSecondaryActivate() {
+	qCDebug(logTrayItem) << "Tray icon" << this->bId.value() << "middle-clicked";
 	this->stopMenuRequests();
 	this->allowForeground();
 	this->send(WM_MBUTTONDOWN);
@@ -299,6 +301,7 @@ void SystemTrayItem::sendSecondaryActivate() {
 }
 
 void SystemTrayItem::sendDisplay() {
+	qCDebug(logTrayItem) << "Tray icon" << this->bId.value() << "asked to show its own menu";
 	this->stopMenuRequests();
 	this->allowForeground();
 	this->send(WM_RBUTTONDOWN);

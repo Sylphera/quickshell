@@ -29,7 +29,7 @@ namespace qs::windows::services::systray {
 
 namespace {
 
-QS_LOGGING_CATEGORY(logTrayHost, "quickshell.windows.systray", QtWarningMsg);
+QS_LOGGING_CATEGORY(logTrayHost, "quickshell.windows.systray");
 
 constexpr int PRUNE_INTERVAL_MS = 10000;
 constexpr ULONGLONG DELETION_MEMORY_MS = 10000;

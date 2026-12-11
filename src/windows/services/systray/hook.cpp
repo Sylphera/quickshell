@@ -28,7 +28,7 @@ namespace qs::windows::services::systray {
 
 namespace {
 
-QS_LOGGING_CATEGORY(logTrayHook, "quickshell.windows.systray", QtWarningMsg);
+QS_LOGGING_CATEGORY(logTrayHook, "quickshell.windows.systray");
 
 constexpr const wchar_t* TRAY_CLASS = L"Shell_TrayWnd";
 constexpr const wchar_t* NOTIFY_CLASS = L"TrayNotifyWnd";

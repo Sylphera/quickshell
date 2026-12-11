@@ -20,9 +20,10 @@ namespace qs::windows::services::systray {
 
 namespace {
 
-QS_LOGGING_CATEGORY(logTrayMenu, "quickshell.windows.systray.menu", QtWarningMsg);
+QS_LOGGING_CATEGORY(logTrayMenu, "quickshell.windows.systray.menu");
 
 constexpr int REPORT_TIMEOUT_MS = 1500;
+constexpr ULONGLONG TRACE_MAX_BYTES = 4ULL * 1024 * 1024;
 constexpr int UNCONFIRMED_TIMEOUT_MS = 700;
 constexpr int STARVED_RETRY_MS = 250;
 constexpr int MAX_DEPTH = 8;
@@ -453,6 +454,18 @@ TrayMenuBridge* TrayMenuBridge::instance() {
 	return bridge;
 }
 
+// The apps append to it themselves, so it only turns over here, as the shell starts.
+static void turnOverTrace() {
+	wchar_t path[MAX_PATH] {};
+	wchar_t old[MAX_PATH] {};
+	if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Riceport\\logs\\traymenu-dll.log", path, MAX_PATH) == 0) return;
+	if (ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Riceport\\logs\\traymenu-dll.old.log", old, MAX_PATH) == 0) return;
+	WIN32_FILE_ATTRIBUTE_DATA data {};
+	if (GetFileAttributesExW(path, GetFileExInfoStandard, &data) == FALSE) return;
+	const auto size = (static_cast<ULONGLONG>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+	if (size > TRACE_MAX_BYTES) MoveFileExW(path, old, MOVEFILE_REPLACE_EXISTING);
+}
+
 TrayMenuBridge::TrayMenuBridge() {
 	auto* instance = GetModuleHandleW(nullptr);
 	WNDCLASSEXW windowClass {};
@@ -469,6 +482,7 @@ TrayMenuBridge::TrayMenuBridge() {
 		return;
 	}
 	traymenu::setSink(this->sink);
+	turnOverTrace();
 	traymenu::setTrace(logTrayMenu().isDebugEnabled());
 }
 

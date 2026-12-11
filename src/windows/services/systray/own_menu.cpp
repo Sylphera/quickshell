@@ -21,7 +21,7 @@ namespace qs::windows::services::systray {
 
 namespace {
 
-QS_LOGGING_CATEGORY(logOwnMenu, "quickshell.windows.systray.ownmenu", QtWarningMsg);
+QS_LOGGING_CATEGORY(logOwnMenu, "quickshell.windows.systray.ownmenu");
 
 using Microsoft::WRL::ComPtr;
 
