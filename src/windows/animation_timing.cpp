@@ -21,6 +21,7 @@
 #include <qwindow.h>
 
 #include "../core/logcat.hpp"
+#include "partial_present.hpp"
 
 namespace {
 
@@ -112,6 +113,8 @@ class SceneGraphContext: public QSGDefaultContext {
 public:
 	explicit SceneGraphContext(QObject* parent = nullptr): QSGDefaultContext(parent) {}
 
+	QSGRenderContext* createRenderContext() override { return new qs::windows::PartialRenderContext(this); }
+
 	QAnimationDriver* createAnimationDriver(QObject* parent) override {
 		auto* driver = new WallClockAnimationDriver(parent, parent != nullptr);
 		if (parent != nullptr) gGuiDriver = driver;
@@ -172,6 +175,7 @@ void installAnimationTiming() {
 	});
 	updateInterval();
 
+	installPartialPresent();
 	gInstalled = true;
 	QQuickWindow::setSceneGraphBackend(QString::fromLatin1(BACKEND_KEY));
 }

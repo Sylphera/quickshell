@@ -38,6 +38,8 @@
 
 #ifdef _WIN32
 #include <qt_windows.h>
+
+#include "../windows/partial_present.hpp"
 #endif
 
 ProxyWindowBase::ProxyWindowBase(QObject* parent)
@@ -230,6 +232,9 @@ void ProxyWindowBase::connectWindow() {
 	}
 
 	this->window->setProxy(this);
+#ifdef Q_OS_WIN
+	qs::windows::presentPartially(this->window);
+#endif
 
 	// clang-format off
 	QObject::connect(this->window, &QWindow::visibilityChanged, this, &ProxyWindowBase::onVisibleChanged);
