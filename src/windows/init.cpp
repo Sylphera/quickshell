@@ -18,6 +18,8 @@
 #include <qstring.h>
 #include <qtimer.h>
 
+#include "main_stall.hpp"
+#include "media_device_share.hpp"
 #include "../core/logcat.hpp"
 #include "../core/plugin.hpp"
 #include "../window/popupwindow.hpp"
@@ -185,6 +187,8 @@ class WindowsPlugin: public QsEnginePlugin {
 	bool applies() override { return QGuiApplication::platformName() == "windows"; }
 
 	void init() override {
+		qs::windows::startMainStallWatch();
+		qs::windows::shareMediaDecoderDevice();
 		qs::windows::installShellBridge();
 		if (riceport::runtime::isLinuxShell()) {
 			riceport::runtime::installFileEngine();

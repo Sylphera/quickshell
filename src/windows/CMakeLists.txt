@@ -90,7 +90,7 @@ if (CRASH_HANDLER)
 	add_subdirectory(crash)
 endif()
 
-add_library(quickshell-windows-init OBJECT init.cpp animation_timing.cpp partial_present.cpp panel_backdrop.cpp linux_standardpaths.cpp plugin_paths.cpp image/ktx_image_plugin.cpp)
+add_library(quickshell-windows-init OBJECT init.cpp main_stall.cpp media_device_share.cpp animation_timing.cpp partial_present.cpp panel_backdrop.cpp linux_standardpaths.cpp plugin_paths.cpp image/ktx_image_plugin.cpp)
 
 target_link_libraries(quickshell-windows PRIVATE
 	Riceport::WindowPlatform
@@ -136,7 +136,7 @@ target_link_libraries(quickshell-windows PRIVATE
 	riceport-ipc
 	quickshell-build
 )
-target_link_libraries(quickshell-windows-init PRIVATE Qt::Quick Qt::QuickPrivate Qt::GuiPrivate Qt::Qml riceport-runtime rgbcx d3d11 dxgi d3dcompiler)
+target_link_libraries(quickshell-windows-init PRIVATE Qt::Quick Qt::QuickPrivate Qt::GuiPrivate Qt::Qml riceport-runtime rgbcx d3d11 dxgi d3dcompiler dbghelp)
 set_source_files_properties(animation_timing.cpp image/ktx_image_plugin.cpp PROPERTIES COMPILE_DEFINITIONS QT_STATICPLUGIN)
 
 qs_module_pch(quickshell-windows SET large)
