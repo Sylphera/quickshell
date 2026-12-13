@@ -10,14 +10,11 @@ QtObject {
     property string config: "login"
     property string configDirectory: "/etc/pam.d"
     property string user: ""
-    readonly property string message: root._message
-    readonly property bool messageIsError: root._messageIsError
-    readonly property bool responseRequired: root._responseRequired
+    property string message: ""
+    property bool messageIsError: false
+    property bool responseRequired: false
     readonly property bool responseVisible: false
 
-    property string _message: ""
-    property bool _messageIsError: false
-    property bool _responseRequired: false
     property bool _verifying: false
     property int _failures: 0
     readonly property int _maxFailures: 3
@@ -36,10 +33,20 @@ QtObject {
         interval: 0
         onTriggered: {
             if (!root.active) return;
-            root._message = "Password: ";
-            root._messageIsError = false;
-            root._responseRequired = true;
+            root.message = "Password: ";
+            root.messageIsError = false;
+            root.responseRequired = true;
             root.pamMessage();
+        }
+    }
+
+    property Timer _verifyTimeout: Timer {
+        interval: 15000
+        onTriggered: {
+            if (!root._verifying) return;
+            root._resetState();
+            root.error(PamError.TryAuthFailed);
+            root.completed(PamResult.Error);
         }
     }
 
@@ -48,6 +55,7 @@ QtObject {
         function onUserVerified(verified, result) {
             if (!root._verifying) return;
             root._verifying = false;
+            root._verifyTimeout.stop();
             if (verified) {
                 root._failures = 0;
                 root._finish(PamResult.Success);
@@ -69,37 +77,45 @@ QtObject {
         }
     }
 
-    function _finish(result) {
-        root._responseRequired = false;
+    function _resetState() {
+        root._unavailable.stop();
+        root._prompt.stop();
+        root._verifyTimeout.stop();
+        root._verifying = false;
+        root.message = "";
+        root.messageIsError = false;
+        root.responseRequired = false;
         root.active = false;
+    }
+
+    function _finish(result) {
+        root._resetState();
         root.completed(result);
     }
 
     function start() {
         if (root.active || root._windowsLock.running) return false;
+        root.responseRequired = false;
+        root.message = "";
+        root.messageIsError = false;
+        root._verifying = false;
         root.active = true;
-        root._message = "";
-        root._messageIsError = false;
         if (root._biometric) root._unavailable.start();
         else root._prompt.start();
         return true;
     }
 
     function abort() {
-        root._unavailable.stop();
-        root._prompt.stop();
-        root._verifying = false;
-        root._responseRequired = false;
-        root.active = false;
+        root._resetState();
     }
 
     function respond(response) {
-        if (!root._responseRequired) {
+        if (!root.active || !root.responseRequired || root._verifying) {
             console.warn("PamContext response was ignored as this context does not require one.");
             return;
         }
-        root._responseRequired = false;
         root._verifying = true;
+        root._verifyTimeout.restart();
         QSWin.Session.verifyPassword(response);
     }
 }

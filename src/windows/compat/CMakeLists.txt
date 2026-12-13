@@ -127,6 +127,13 @@ target_compile_definitions(ydotool PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN 
 target_link_libraries(ydotool PRIVATE user32)
 install(TARGETS ydotool RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
+add_executable(hypridle hypridle.cpp)
+set_target_properties(hypridle PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+target_compile_features(hypridle PRIVATE cxx_std_20)
+target_compile_definitions(hypridle PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(hypridle PRIVATE powrprof user32)
+install(TARGETS hypridle RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 find_package(Qt6 REQUIRED COMPONENTS DBus)
 qt_add_executable(riceport-logind WIN32 logind.cpp)
 set_target_properties(riceport-logind PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
