@@ -116,11 +116,41 @@ bool enableShutdownPrivilege() {
 	return ok;
 }
 
+bool sendLogin1Signal(const std::wstring& method) {
+	std::wstring addr = environment(L"DBUS_SYSTEM_BUS_ADDRESS");
+	if (addr.empty()) {
+		std::wifstream file(riceportRoot() + L"\\run\\dbus\\system_bus_address");
+		std::getline(file, addr);
+		addr = trim(addr);
+	}
+	if (addr.empty()) return false;
+	SetEnvironmentVariableW(L"DBUS_SYSTEM_BUS_ADDRESS", addr.c_str());
+	const auto exe = riceportRoot() + L"\\ucrt64\\bin\\dbus-send.exe";
+	std::wstring cmd = L"\"" + exe
+	                 + L"\" --system --type=method_call --print-reply --dest=org.freedesktop.login1 "
+	                   L"/org/freedesktop/login1 org.freedesktop.login1.Manager." + method;
+	STARTUPINFOW startup {sizeof(startup)};
+	PROCESS_INFORMATION process {};
+	if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+	                    &process))
+		return false;
+	WaitForSingleObject(process.hProcess, 3000);
+	DWORD code = 1;
+	GetExitCodeProcess(process.hProcess, &code);
+	CloseHandle(process.hThread);
+	CloseHandle(process.hProcess);
+	return code == 0;
+}
+
 int lockSession(const std::wstring& tool) {
 	const auto general = hypridleGeneral();
 	const auto found = general.find(L"lock_cmd");
-	if (found == general.end()) return fail(tool, L"no lock_cmd in hypridle.conf");
-	return runShell(found->second, 0) ? 0 : fail(tool, L"cannot run lock_cmd");
+	if (found != general.end()) return runShell(found->second, 0) ? 0 : fail(tool, L"cannot run lock_cmd");
+	return sendLogin1Signal(L"LockSessions") ? 0 : fail(tool, L"no lock_cmd and logind bus unavailable");
+}
+
+int unlockSession(const std::wstring& tool) {
+	return sendLogin1Signal(L"UnlockSessions") ? 0 : fail(tool, L"logind bus unavailable");
 }
 
 int sleep(const std::wstring& tool, bool hibernate) {
@@ -205,6 +235,7 @@ int wmain(int argc, wchar_t** argv) {
 	if (tool == L"riceport-session" && command == L"lock-and-wait") return lockAndWait(tool);
 	if (tool == L"loginctl") {
 		if (command == L"lock-session" || command == L"lock-sessions") return lockSession(tool);
+		if (command == L"unlock-session" || command == L"unlock-sessions") return unlockSession(tool);
 		if (command == L"terminate-session" || command == L"terminate-user" || command == L"kill-session")
 			return exitWindows(tool, EWX_LOGOFF);
 	}

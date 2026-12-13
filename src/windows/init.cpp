@@ -4,18 +4,22 @@
 #include <qfileinfo.h>
 #include <qelapsedtimer.h>
 #include <qevent.h>
+#include <qfile.h>
 #include <qfont.h>
 #include <qfontdatabase.h>
 #include <qguiapplication.h>
 #include <qicon.h>
 #include <qlist.h>
+#include <qlockfile.h>
 #include <qlogging.h>
 #include <qplugin.h>
 #include <qpointer.h>
+#include <qprocess.h>
 #include <qqml.h>
 #include <qquickwindow.h>
 #include <qrawfont.h>
 #include <qstring.h>
+#include <qthread.h>
 #include <qtimer.h>
 
 #include "main_stall.hpp"
@@ -180,6 +184,51 @@ public:
 	}
 };
 
+void ensureSystemBus() {
+	if (qEnvironmentVariableIsSet("DBUS_SYSTEM_BUS_ADDRESS")) return;
+	const auto root = riceport::runtime::linuxRoot();
+	if (root.isEmpty()) return;
+	const auto runDir = root + QStringLiteral("/run/dbus");
+	const auto addrPath = runDir + QStringLiteral("/system_bus_address");
+	const auto lockPath = runDir + QStringLiteral("/riceport-logind.lock");
+	QDir().mkpath(runDir);
+
+	auto readAddress = [&]() -> QByteArray {
+		QFile file(addrPath);
+		if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+		return file.readAll().trimmed();
+	};
+
+	bool running = false;
+	{
+		QLockFile probe(lockPath);
+		probe.setStaleLockTime(0);
+		if (probe.tryLock(0)) {
+			probe.unlock();
+		} else if (probe.error() == QLockFile::LockFailedError) {
+			running = true;
+		}
+	}
+
+	if (!running) {
+		const auto logind = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("riceport-logind.exe"));
+		if (!QFileInfo::exists(logind)) return;
+		QFile::remove(addrPath);
+		QProcess::startDetached(logind, {});
+	}
+
+	QElapsedTimer wait;
+	wait.start();
+	while (wait.elapsed() < 2000) {
+		const auto addr = readAddress();
+		if (!addr.isEmpty()) {
+			qputenv("DBUS_SYSTEM_BUS_ADDRESS", addr);
+			return;
+		}
+		QThread::msleep(25);
+	}
+}
+
 class WindowsPlugin: public QsEnginePlugin {
 	QString name() override { return "windows"; }
 	QList<QString> dependencies() override { return {"window"}; }
@@ -195,11 +244,12 @@ class WindowsPlugin: public QsEnginePlugin {
 			qs::windows::redirectDotPluginPaths();
 			qs::windows::startTerminalTheme();
 			qs::windows::startBrowserPolicies();
-			for (const auto* name: {"HYPRLAND_INSTANCE_SIGNATURE", "XDG_RUNTIME_DIR"}) {
+			for (const auto* name: {"HYPRLAND_INSTANCE_SIGNATURE", "XDG_RUNTIME_DIR", "PYTHONUTF8"}) {
 				if (qEnvironmentVariableIsSet(name)) continue;
 				const auto value = riceport::runtime::environmentValue(QString::fromLatin1(name));
 				if (!value.isEmpty()) qputenv(name, value.toUtf8());
 			}
+			ensureSystemBus();
 		}
 		if (riceport::runtime::isLinuxShell() && qEnvironmentVariableIntValue("RICEPORT_ISOLATED") == 0) {
 			qs::windows::WmMirror::instance()->loadHyprlandConfig();
