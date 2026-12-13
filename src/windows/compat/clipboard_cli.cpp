@@ -29,7 +29,8 @@ constexpr QByteArrayView Magic = "RICEPORT-CLIPHIST 1\n";
 constexpr qsizetype PreviewWidth = 100;
 constexpr qsizetype MaxItems = 750;
 constexpr qsizetype MaxDedupeSearch = 100;
-constexpr qint64 PreviewBytes = 64 * 1024;
+constexpr qint64 PreviewBytes = 1024;
+constexpr qint64 FallbackImagePreviewBytes = 64 * 1024;
 
 bool output(const QByteArray& data) {
 	return std::fwrite(data.constData(), 1, data.size(), stdout) == static_cast<size_t>(data.size());
@@ -164,26 +165,42 @@ QString sizeText(quint32 size) {
 	return QString::number(value, 'f', 0) + u' ' + QString::fromLatin1(units[unit]);
 }
 
-QString preview(const QByteArray& head, quint32 size) {
-	const auto truncated = head.size() < static_cast<qsizetype>(size);
-	for (qsizetype cut = 0; cut <= (truncated ? 3 : 0) && cut < head.size(); ++cut) {
-		auto decoder = QStringDecoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
-		auto text = QString(decoder(head.first(head.size() - cut)));
-		if (decoder.hasError() || head.contains('\0')) continue;
-		text = text.simplified();
-		if (text.size() > PreviewWidth) text = text.left(PreviewWidth - 1) + QChar(0x2026);
-		return text;
+QString preview(const QByteArray& head, quint32 size, Database& db, const Record& record) {
+	if (head.size() >= 24 && head.startsWith("\x89PNG\r\n\x1a\n")) {
+		const auto* p = reinterpret_cast<const uchar*>(head.constData());
+		const auto w = (quint32(p[16]) << 24) | (quint32(p[17]) << 16) | (quint32(p[18]) << 8) | quint32(p[19]);
+		const auto h = (quint32(p[20]) << 24) | (quint32(p[21]) << 16) | (quint32(p[22]) << 8) | quint32(p[23]);
+		if (w > 0 && h > 0) {
+			return QStringLiteral("[[ binary data %1 png %2x%3 ]]").arg(sizeText(size)).arg(w).arg(h);
+		}
 	}
-	auto bytes = head;
-	QBuffer buffer(&bytes);
-	buffer.open(QIODevice::ReadOnly);
-	QImageReader reader(&buffer);
-	const auto dimensions = reader.size();
-	if (dimensions.isValid()) {
-		return QStringLiteral("[[ binary data %1 %2 %3x%4 ]]")
-		    .arg(sizeText(size), QString::fromLatin1(reader.format()))
-		    .arg(dimensions.width())
-		    .arg(dimensions.height());
+	if (!head.contains('\0')) {
+		const auto truncated = head.size() < static_cast<qsizetype>(size);
+		for (qsizetype cut = 0; cut <= (truncated ? 3 : 0) && cut < head.size(); ++cut) {
+			auto decoder = QStringDecoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
+			auto text = QString(decoder(head.first(head.size() - cut)));
+			if (decoder.hasError()) continue;
+			text = text.simplified();
+			if (text.size() > PreviewWidth) text = text.left(PreviewWidth - 1) + QChar(0x2026);
+			return text;
+		}
+	}
+	auto tryImage = [&](QByteArray bytes) -> QString {
+		QBuffer buffer(&bytes);
+		buffer.open(QIODevice::ReadOnly);
+		QImageReader reader(&buffer);
+		const auto dimensions = reader.size();
+		if (dimensions.isValid()) {
+			return QStringLiteral("[[ binary data %1 %2 %3x%4 ]]")
+			    .arg(sizeText(size), QString::fromLatin1(reader.format()))
+			    .arg(dimensions.width())
+			    .arg(dimensions.height());
+		}
+		return {};
+	};
+	if (const auto img = tryImage(head); !img.isEmpty()) return img;
+	if (head.size() < static_cast<qsizetype>(size) && size > PreviewBytes) {
+		if (const auto img = tryImage(db.read(record, FallbackImagePreviewBytes)); !img.isEmpty()) return img;
 	}
 	return QStringLiteral("[[ binary data %1 ]]").arg(sizeText(size));
 }
@@ -222,7 +239,7 @@ int cliphist(QStringList args) {
 	if (command == "list") {
 		QByteArray listing;
 		for (auto it = db.records.rbegin(); it != db.records.rend(); ++it) {
-			listing += QByteArray::number(it->id) + '\t' + preview(db.read(*it, PreviewBytes), it->size).toUtf8() + '\n';
+			listing += QByteArray::number(it->id) + '\t' + preview(db.read(*it, PreviewBytes), it->size, db, *it).toUtf8() + '\n';
 		}
 		return output(listing) ? 0 : 1;
 	}

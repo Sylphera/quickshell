@@ -114,6 +114,19 @@ target_compile_features(slurp PRIVATE cxx_std_20)
 target_link_libraries(slurp PRIVATE Qt::Widgets)
 install(TARGETS slurp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
+qt_add_executable(fuzzel fuzzel.cpp)
+set_target_properties(fuzzel PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+target_compile_features(fuzzel PRIVATE cxx_std_20)
+target_link_libraries(fuzzel PRIVATE Qt::Widgets Riceport::WindowPlatform user32)
+install(TARGETS fuzzel RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+add_executable(ydotool ydotool.cpp)
+set_target_properties(ydotool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+target_compile_features(ydotool PRIVATE cxx_std_20)
+target_compile_definitions(ydotool PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(ydotool PRIVATE user32)
+install(TARGETS ydotool RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 set(RICEPORT_APP_ALIASES
 	foot kitty ghostty alacritty wezterm konsole kgx gnome-terminal gnome-console ptyxis xfce4-terminal lxterminal
 	terminator tilix st urxvt uxterm xterm
