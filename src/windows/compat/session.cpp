@@ -4,6 +4,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cwctype>
 #include <filesystem>
@@ -191,7 +192,66 @@ bool workstationLocked() {
 	return false;
 }
 
+bool sendHelperLockPolicy(std::int32_t action) {
+	struct HelperRequest {
+		std::uint32_t magic = 0x52505748;
+		std::uint32_t version = 8;
+		std::uint32_t op = 14; // Op::DisableLockWorkstation
+		std::uint32_t flags = 0;
+		std::uint64_t hwnd = 0;
+		std::uint64_t after = 0;
+		std::int32_t x = 0;
+		std::int32_t y = 0;
+		std::int32_t cx = 0;
+		std::int32_t cy = 0;
+		std::int32_t command = 0;
+		std::int32_t reserved = 0;
+		WINDOWPLACEMENT placement {};
+	};
+	struct HelperReply {
+		std::uint32_t magic = 0;
+		std::uint32_t ok = 0;
+		std::uint32_t error = 0;
+		std::uint32_t reserved = 0;
+	};
+	DWORD session = 0;
+	ProcessIdToSessionId(GetCurrentProcessId(), &session);
+	const auto pipeName = L"\\\\.\\pipe\\riceport-wm-" + std::to_wstring(session);
+	HANDLE pipe = CreateFileW(
+	    pipeName.c_str(),
+	    GENERIC_READ | GENERIC_WRITE,
+	    0,
+	    nullptr,
+	    OPEN_EXISTING,
+	    SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+	    nullptr
+	);
+	if (pipe == INVALID_HANDLE_VALUE) return false;
+	DWORD mode = PIPE_READMODE_MESSAGE;
+	bool ok = false;
+	if (SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr)) {
+		HelperRequest req;
+		req.command = action;
+		HelperReply rep;
+		DWORD read = 0;
+		ok = TransactNamedPipe(pipe, &req, sizeof(req), &rep, sizeof(rep), &read, nullptr) != FALSE
+		  && read == sizeof(rep) && rep.magic == 0x52505748 && rep.ok != 0;
+	}
+	CloseHandle(pipe);
+	return ok;
+}
+
 int lockAndWait(const std::wstring& tool) {
+	// If the elevated helper is suppressing Win+L via DisableLockWorkstation, temporarily suspend it so
+	// LockWorkStation() succeeds for the emergency native lock fallback, then restore it once unlocked.
+	const bool suspended = sendHelperLockPolicy(2); // LockPolicySuspend
+	struct ResumeGuard {
+		bool active = false;
+		~ResumeGuard() {
+			if (active) sendHelperLockPolicy(3); // LockPolicyResume
+		}
+	} resume {suspended};
+
 	if (!LockWorkStation()) return fail(tool, L"Windows did not lock");
 	auto locked = false;
 	for (int i = 0; i < 100 && !locked; ++i) {
