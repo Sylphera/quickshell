@@ -11,6 +11,8 @@
 #include <thread>
 
 #include <bcrypt.h>
+#define SECURITY_WIN32
+#include <security.h>
 
 #include <userconsentverifierinterop.h>
 #include <winrt/Windows.Foundation.h>
@@ -187,26 +189,71 @@ void Session::verifyLockPassword(const QString& password) {
 }
 
 void Session::verifyPassword(const QString& password) {
-	auto secret = password.toStdWString();
-	std::thread([this, secret]() mutable {
-		wchar_t user[256] {};
-		DWORD length = 256;
-		auto verified = false;
-		if (GetUserNameW(user, &length)) {
-			HANDLE token = nullptr;
-			verified = LogonUserW(
-			               user,
-			               L".",
-			               secret.c_str(),
-			               LOGON32_LOGON_INTERACTIVE,
-			               LOGON32_PROVIDER_DEFAULT,
-			               &token
-			           )
-			        != FALSE;
-			if (token != nullptr) CloseHandle(token);
-			if (!verified) qCInfo(logSession) << "Password check failed:" << GetLastError();
+	auto secret = password;
+	const auto path = lockPasswordPath();
+	QByteArray stored;
+	if (QFile file(path); file.open(QIODevice::ReadOnly)) stored = file.readAll().trimmed();
+
+	std::thread([this, secret = std::move(secret), stored = std::move(stored)]() mutable {
+		bool verified = false;
+		const bool hasCustom = !stored.isEmpty();
+
+		// 1. Check custom Riceport lock PIN/password (PBKDF2-SHA256) if configured.
+		if (hasCustom) {
+			const auto parts = stored.split('$');
+			if (parts.size() == 4 && parts[0] == "pbkdf2-sha256") {
+				const auto iterations = parts[1].toULongLong();
+				const auto expected = QByteArray::fromHex(parts[3]);
+				if (iterations > 0) {
+					verified = sameBytes(pbkdf2(secret, QByteArray::fromHex(parts[2]), iterations), expected);
+				}
+			}
 		}
-		SecureZeroMemory(secret.data(), secret.size() * sizeof(wchar_t));
+
+		// 2. Also accept the real Windows account password via LogonUserW.
+		if (!verified) {
+			std::wstring domain = L".";
+			std::wstring user;
+			wchar_t sam[512] {};
+			ULONG samLen = 512;
+			if (GetUserNameExW(NameSamCompatible, sam, &samLen) && samLen > 0) {
+				std::wstring full(sam, samLen);
+				if (const auto slash = full.find(L'\\'); slash != std::wstring::npos) {
+					domain = full.substr(0, slash);
+					user = full.substr(slash + 1);
+				} else {
+					user = std::move(full);
+				}
+			} else {
+				wchar_t name[256] {};
+				DWORD length = 256;
+				if (GetUserNameW(name, &length)) user = name;
+			}
+
+			if (!user.empty()) {
+				auto wide = secret.toStdWString();
+				const bool blank = wide.empty();
+				HANDLE token = nullptr;
+				verified = LogonUserW(
+				               user.c_str(),
+				               domain.c_str(),
+				               wide.c_str(),
+				               LOGON32_LOGON_INTERACTIVE,
+				               LOGON32_PROVIDER_DEFAULT,
+				               &token
+				           )
+				        != FALSE;
+				const DWORD err = verified ? 0 : GetLastError();
+				if (token != nullptr) CloseHandle(token);
+				if (!wide.empty()) SecureZeroMemory(wide.data(), wide.size() * sizeof(wchar_t));
+				// Accounts without a Windows password refuse blank logons with ERROR_ACCOUNT_RESTRICTION;
+				// allow unlocking only when no custom Riceport password/PIN is set either.
+				if (!verified && blank && err == ERROR_ACCOUNT_RESTRICTION && !hasCustom) verified = true;
+				if (!verified) qCInfo(logSession) << "Password check failed:" << err;
+			}
+		}
+
+		secret.fill(QChar(0));
 		QMetaObject::invokeMethod(
 		    QCoreApplication::instance(),
 		    [this, verified]() { emit this->userVerified(verified, verified ? 0 : 100); },

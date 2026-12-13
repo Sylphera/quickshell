@@ -81,8 +81,8 @@ add_executable(riceport-session session.cpp)
 set_target_properties(riceport-session PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_compile_features(riceport-session PRIVATE cxx_std_20)
 target_compile_definitions(riceport-session PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(riceport-session PRIVATE advapi32 powrprof shell32 user32)
-foreach(tool systemctl loginctl reboot poweroff Hyprland)
+target_link_libraries(riceport-session PRIVATE advapi32 bcrypt powrprof shell32 user32)
+foreach(tool systemctl loginctl reboot poweroff passwd Hyprland)
 	add_custom_command(TARGET riceport-session POST_BUILD
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:riceport-session>" "${CMAKE_BINARY_DIR}/${tool}.exe"
 	)

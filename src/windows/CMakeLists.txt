@@ -109,6 +109,7 @@ target_link_libraries(quickshell-windows PRIVATE
 	gdi32
 	advapi32
 	bcrypt
+	secur32
 	powrprof
 	winmm
 	wtsapi32

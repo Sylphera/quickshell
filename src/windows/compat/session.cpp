@@ -1,11 +1,14 @@
 #include <windows.h>
+#include <bcrypt.h>
 #include <powrprof.h>
 #include <shellapi.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cwctype>
+#include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <string>
 #include <vector>
@@ -200,6 +203,147 @@ int lockAndWait(const std::wstring& tool) {
 	return 0;
 }
 
+std::wstring lockPasswordFile() {
+	auto local = environment(L"LOCALAPPDATA");
+	if (local.empty()) return {};
+	return local + L"\\Riceport\\state\\lock-password";
+}
+
+std::string hexEncode(const unsigned char* data, size_t size) {
+	static constexpr char kHex[] = "0123456789abcdef";
+	std::string out;
+	out.reserve(size * 2);
+	for (size_t i = 0; i < size; ++i) {
+		out.push_back(kHex[(data[i] >> 4) & 0xF]);
+		out.push_back(kHex[data[i] & 0xF]);
+	}
+	return out;
+}
+
+std::string wideToUtf8(const std::wstring& w) {
+	if (w.empty()) return {};
+	const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+	if (n <= 0) return {};
+	std::string out(static_cast<size_t>(n), '\0');
+	WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
+	return out;
+}
+
+bool readHiddenLine(const wchar_t* prompt, std::string& outUtf8) {
+	outUtf8.clear();
+	HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+	DWORD mode = 0;
+	const bool isConsole = (in != INVALID_HANDLE_VALUE && GetConsoleMode(in, &mode) != FALSE);
+	if (isConsole) {
+		std::fwprintf(stderr, L"%ls", prompt);
+		std::fflush(stderr);
+		SetConsoleMode(in, mode & ~(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT));
+		std::wstring line;
+		wchar_t ch = 0;
+		DWORD read = 0;
+		while (ReadConsoleW(in, &ch, 1, &read, nullptr) && read == 1) {
+			if (ch == L'\r' || ch == L'\n') break;
+			if (ch == L'\b' || ch == 127) {
+				if (!line.empty()) line.pop_back();
+			} else if (ch == 3) {
+				SetConsoleMode(in, mode);
+				std::fputwc(L'\n', stderr);
+				if (!line.empty()) SecureZeroMemory(line.data(), line.size() * sizeof(wchar_t));
+				return false;
+			} else {
+				line.push_back(ch);
+			}
+		}
+		SetConsoleMode(in, mode);
+		std::fputwc(L'\n', stderr);
+		outUtf8 = wideToUtf8(line);
+		if (!line.empty()) SecureZeroMemory(line.data(), line.size() * sizeof(wchar_t));
+		return true;
+	}
+	if (!std::getline(std::cin, outUtf8)) return false;
+	if (!outUtf8.empty() && outUtf8.back() == '\r') outUtf8.pop_back();
+	return true;
+}
+
+int writeLockPasswordHash(const std::wstring& tool, std::string& secret) {
+	constexpr ULONGLONG kIterations = 210000;
+	constexpr ULONG kSaltBytes = 16;
+	constexpr ULONG kHashBytes = 32;
+
+	if (secret.empty()) return fail(tool, L"password cannot be empty");
+	unsigned char salt[kSaltBytes] {};
+	if (BCryptGenRandom(nullptr, salt, kSaltBytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+		SecureZeroMemory(secret.data(), secret.size());
+		return fail(tool, L"could not generate salt");
+	}
+	BCRYPT_ALG_HANDLE alg = nullptr;
+	if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) {
+		SecureZeroMemory(secret.data(), secret.size());
+		return fail(tool, L"could not open SHA256 provider");
+	}
+	unsigned char hash[kHashBytes] {};
+	const auto status = BCryptDeriveKeyPBKDF2(
+	    alg,
+	    reinterpret_cast<PUCHAR>(secret.data()),
+	    static_cast<ULONG>(secret.size()),
+	    salt,
+	    kSaltBytes,
+	    kIterations,
+	    hash,
+	    kHashBytes,
+	    0
+	);
+	SecureZeroMemory(secret.data(), secret.size());
+	BCryptCloseAlgorithmProvider(alg, 0);
+	if (status != 0) return fail(tool, L"could not derive password hash");
+
+	const auto path = lockPasswordFile();
+	if (path.empty()) return fail(tool, L"LOCALAPPDATA is not set");
+	std::error_code ec;
+	std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+	std::ofstream out(path, std::ios::binary | std::ios::trunc);
+	if (!out) return fail(tool, L"could not write lock password file");
+	out << "pbkdf2-sha256$" << kIterations << '$' << hexEncode(salt, kSaltBytes) << '$' << hexEncode(hash, kHashBytes);
+	out.flush();
+	if (!out) return fail(tool, L"could not flush lock password file");
+	std::puts("Lock password updated.");
+	return 0;
+}
+
+int setLockPasswordCmd(const std::wstring& tool) {
+	std::string first;
+	std::string second;
+	if (!readHiddenLine(L"New Riceport lock password/PIN: ", first)) return 1;
+	if (first.empty()) return fail(tool, L"password cannot be empty");
+	if (!readHiddenLine(L"Confirm password/PIN: ", second)) {
+		SecureZeroMemory(first.data(), first.size());
+		return 1;
+	}
+	const bool same = (first == second);
+	SecureZeroMemory(second.data(), second.size());
+	if (!same) {
+		SecureZeroMemory(first.data(), first.size());
+		return fail(tool, L"passwords do not match");
+	}
+	return writeLockPasswordHash(tool, first);
+}
+
+int clearLockPasswordCmd(const std::wstring& tool) {
+	const auto path = lockPasswordFile();
+	if (path.empty()) return fail(tool, L"LOCALAPPDATA is not set");
+	std::error_code ec;
+	std::filesystem::remove(path, ec);
+	std::puts("Lock password cleared (Windows account password will be used).");
+	return 0;
+}
+
+int lockPasswordStatusCmd() {
+	const auto path = lockPasswordFile();
+	const bool exists = !path.empty() && std::filesystem::exists(path);
+	std::puts(exists ? "riceport lock password: set" : "riceport lock password: not set");
+	return 0;
+}
+
 int powerAction(const std::wstring& tool, const std::wstring& action, const std::vector<std::wstring>& options) {
 	const auto firmware = std::ranges::find(options, L"--firmware-setup") != options.end();
 	if (action == L"suspend" || action == L"suspend-then-hibernate" || action == L"hybrid-sleep") return sleep(tool, false);
@@ -230,9 +374,28 @@ int wmain(int argc, wchar_t** argv) {
 	}
 	if (tool == L"reboot" || tool == L"poweroff" || tool == L"halt") return powerAction(tool, tool, options);
 
+	if (tool == L"passwd") {
+		if (std::ranges::find(options, L"-h") != options.end() || std::ranges::find(options, L"--help") != options.end()) {
+			std::puts("Usage: passwd [-d|--delete] [-S|--status]");
+			return 0;
+		}
+		if (std::ranges::find(options, L"-d") != options.end() || std::ranges::find(options, L"--delete") != options.end()) {
+			return clearLockPasswordCmd(tool);
+		}
+		if (std::ranges::find(options, L"-S") != options.end() || std::ranges::find(options, L"--status") != options.end()) {
+			return lockPasswordStatusCmd();
+		}
+		return setLockPasswordCmd(tool);
+	}
+
 	if (words.empty()) return fail(tool, L"missing command");
 	const auto& command = words.front();
-	if (tool == L"riceport-session" && command == L"lock-and-wait") return lockAndWait(tool);
+	if (tool == L"riceport-session") {
+		if (command == L"lock-and-wait") return lockAndWait(tool);
+		if (command == L"set-password") return setLockPasswordCmd(tool);
+		if (command == L"clear-password") return clearLockPasswordCmd(tool);
+		if (command == L"has-password") return lockPasswordStatusCmd();
+	}
 	if (tool == L"loginctl") {
 		if (command == L"lock-session" || command == L"lock-sessions") return lockSession(tool);
 		if (command == L"unlock-session" || command == L"unlock-sessions") return unlockSession(tool);
